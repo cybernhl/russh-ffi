@@ -1,0 +1,110 @@
+name: build
+on:
+  push:
+    branches: [master]
+    tags: ['0.*']
+  workflow_dispatch:
+
+jobs:
+  cross:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install zig + cargo-zigbuild
+        run: |
+          curl -sL https://ziglang.org/download/0.13.0/zig-linux-x86_64-0.13.0.tar.xz | tar -xJ -C /tmp
+          curl -sL https://github.com/rust-cross/cargo-zigbuild/releases/download/v0.25.1/cargo-zigbuild-x86_64-unknown-linux-gnu.tar.xz | tar -xJ -C /tmp
+          echo "/tmp/zig-linux-x86_64-0.13.0" >> "$GITHUB_PATH"
+          echo "/tmp/cargo-zigbuild-x86_64-unknown-linux-gnu" >> "$GITHUB_PATH"
+      - name: Install llvm-mingw (Windows dll cross)
+        run: |
+          curl -sL https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-msvcrt-ubuntu-22.04-x86_64.tar.xz | tar -xJ -C /tmp
+          echo "/tmp/llvm-mingw-20261215-msvcrt-ubuntu-22.04-x86_64/bin" >> "$GITHUB_PATH"
+          for lib in libgcc.a libgcc_eh.a; do /tmp/llvm-mingw-20261215-msvcrt-ubuntu-22.04-x86_64/bin/llvm-ar rcs /tmp/llvm-mingw-20261215-msvcrt-ubuntu-22.04-x86_64/x86_64-w64-mingw32/lib/$lib; done
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ hashFiles('Cargo.toml') }}
+          restore-keys: cargo-
+      - name: Build five JVM targets + Android
+        run: |
+          set -euo pipefail
+          mkdir -p dist/native
+          for pair in "x86_64-unknown-linux-gnu linux-x86_64 librussh_ffi.so" \
+                      "aarch64-unknown-linux-gnu linux-aarch64 librussh_ffi.so" \
+                      "x86_64-apple-darwin macos-x86_64 librussh_ffi.dylib" \
+                      "aarch64-apple-darwin macos-aarch64 librussh_ffi.dylib"; do
+            set -- $pair
+            rustup target add "$1"
+            cargo zigbuild --release --target "$1"
+            mkdir -p "dist/native/$2"
+            cp "target/$1/release/$3" "dist/native/$2/$3"
+          done
+          # Windows dll 走 llvm-mingw：zigbuild dll 不 export JNI symbol
+          rustup target add x86_64-pc-windows-gnu
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
+          CC_x86_64_pc_windows_gnu=x86_64-w64-mingw32-gcc \
+          AR_x86_64_pc_windows_gnu=x86_64-w64-mingw32-ar \
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C link-arg=-Wl,-Bstatic -C link-arg=-lunwind -C link-arg=-Wl,-Bdynamic" \
+            cargo build --release --target x86_64-pc-windows-gnu
+          mkdir -p dist/native/windows-x86_64
+          cp target/x86_64-pc-windows-gnu/release/russh_ffi.dll dist/native/windows-x86_64/
+          # Android 兩 ABI（NDK clang）
+          NDK=$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)
+          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          for pair in "aarch64-linux-android arm64-v8a aarch64" "x86_64-linux-android x86_64 x86_64"; do
+            set -- $pair
+            rustup target add "$1"
+            env "CARGO_TARGET_$(echo "$1" | tr 'a-z-' 'A-Z_')_LINKER=$TOOLCHAIN/$3-linux-android24-clang" \
+                "CC_$1=$TOOLCHAIN/$3-linux-android24-clang" \
+                "AR_$1=$TOOLCHAIN/llvm-ar" "RANLIB_$1=$TOOLCHAIN/llvm-ranlib" \
+                "TARGET_CC=$TOOLCHAIN/$3-linux-android24-clang" "TARGET_AR=$TOOLCHAIN/llvm-ar" \
+              cargo build --release --target "$1"
+            mkdir -p "dist/android/$2"
+            cp "target/$1/release/librussh_ffi.so" "dist/android/$2/"
+          done
+          # smoke server（host）
+          cargo build --release --bin russh_smoke_server
+          cp target/release/russh_smoke_server dist/
+          find dist -type f | sort
+      - name: Verify JNI/C ABI symbols exported
+        run: |
+          set -euo pipefail
+          for f in dist/native/linux-x86_64/librussh_ffi.so dist/native/macos-aarch64/librussh_ffi.dylib; do
+            nm -g "$f" 2>/dev/null | grep -q cb_russh_connect || { echo "::error::$f missing cb_russh_connect"; exit 1; }
+          done
+          /tmp/llvm-mingw-20261215-msvcrt-ubuntu-22.04-x86_64/bin/llvm-objdump -p dist/native/windows-x86_64/russh_ffi.dll | grep -q Java_ || { echo "::error::dll missing JNI exports"; exit 1; }
+          echo "::notice::russh-ffi five-target + android symbols OK"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: russh-ffi-native
+          path: dist
+
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build iOS staticlibs
+        env:
+          IPHONEOS_DEPLOYMENT_TARGET: '15.0'
+        run: |
+          set -euo pipefail
+          mkdir -p dist/ios-arm64 dist/ios-simulator-arm64
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+          cargo build --release --target aarch64-apple-ios --no-default-features
+          cp target/aarch64-apple-ios/release/librussh_ffi.a dist/ios-arm64/
+          cargo build --release --target aarch64-apple-ios-sim --no-default-features
+          cp target/aarch64-apple-ios-sim/release/librussh_ffi.a dist/ios-simulator-arm64/
+          cp include/cb_russh.h dist/
+          nm dist/ios-arm64/librussh_ffi.a 2>/dev/null | grep -q cb_russh_connect
+          echo "::notice::russh-ffi iOS staticlib OK"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: russh-ffi-ios
+          path: dist
