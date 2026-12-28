@@ -77,7 +77,7 @@ jobs:
         run: |
           set -euo pipefail
           for f in dist/native/linux-x86_64/librussh_ffi.so dist/native/macos-aarch64/librussh_ffi.dylib; do
-            nm -g "$f" > /tmp/nm.txt 2>/dev/null || true; grep cb_russh_connect /tmp/nm.txt > /dev/null || { echo "::error::$f missing cb_russh_connect"; exit 1; }
+            strings "$f" > /tmp/nm.txt; grep cb_russh_connect /tmp/nm.txt > /dev/null || { echo "::error::$f missing cb_russh_connect"; exit 1; }
           done
           /tmp/llvm-mingw-20261215-msvcrt-ubuntu-22.04-x86_64/bin/llvm-objdump -p dist/native/windows-x86_64/russh_ffi.dll | grep -q Java_ || { echo "::error::dll missing JNI exports"; exit 1; }
           echo "::notice::russh-ffi five-target + android symbols OK"
@@ -108,7 +108,7 @@ jobs:
           cargo build --release --target aarch64-apple-ios-sim --no-default-features
           cp target/aarch64-apple-ios-sim/release/librussh_ffi.a dist/ios-simulator-arm64/
           cp include/cb_russh.h dist/
-          nm dist/ios-arm64/librussh_ffi.a > /tmp/nm.txt 2>/dev/null || true
+          strings dist/ios-arm64/librussh_ffi.a > /tmp/nm.txt
           grep cb_russh_connect /tmp/nm.txt > /dev/null
           echo "::notice::russh-ffi iOS staticlib OK"
       - name: Annotate failure
