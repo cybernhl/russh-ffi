@@ -33,7 +33,8 @@ jobs:
           restore-keys: cargo-
       - name: Build five JVM targets + Android
         run: |
-          set -euo pipefail
+          set -o pipefail; exec > >(tee /tmp/build.log) 2>&1
+          set -eu
           mkdir -p dist/native
           for pair in "x86_64-unknown-linux-gnu linux-x86_64 librussh_ffi.so" \
                       "aarch64-unknown-linux-gnu linux-aarch64 librussh_ffi.so" \
@@ -80,6 +81,10 @@ jobs:
           done
           /tmp/llvm-mingw-20261215-msvcrt-ubuntu-22.04-x86_64/bin/llvm-objdump -p dist/native/windows-x86_64/russh_ffi.dll | grep -q Java_ || { echo "::error::dll missing JNI exports"; exit 1; }
           echo "::notice::russh-ffi five-target + android symbols OK"
+      - name: Annotate failure
+        if: failure()
+        run: |
+          for f in /tmp/build.log; do [ -f "$f" ] && tail -60 "$f" | sed 's/%/%25/g' | paste -sd'|' - | sed 's/|/%0A/g' | sed 's/^/::error::/'; done; true
       - uses: actions/upload-artifact@v4
         with:
           name: russh-ffi-native
@@ -94,7 +99,8 @@ jobs:
         env:
           IPHONEOS_DEPLOYMENT_TARGET: '15.0'
         run: |
-          set -euo pipefail
+          set -o pipefail; exec > >(tee /tmp/build.log) 2>&1
+          set -eu
           mkdir -p dist/ios-arm64 dist/ios-simulator-arm64
           rustup target add aarch64-apple-ios aarch64-apple-ios-sim
           cargo build --release --target aarch64-apple-ios --no-default-features
@@ -105,6 +111,10 @@ jobs:
           nm dist/ios-arm64/librussh_ffi.a > /tmp/nm.txt 2>/dev/null || true
           grep cb_russh_connect /tmp/nm.txt > /dev/null
           echo "::notice::russh-ffi iOS staticlib OK"
+      - name: Annotate failure
+        if: failure()
+        run: |
+          for f in /tmp/build.log; do [ -f "$f" ] && tail -60 "$f" | sed 's/%/%25/g' | paste -sd'|' - | sed 's/|/%0A/g' | sed 's/^/::error::/'; done; true
       - uses: actions/upload-artifact@v4
         with:
           name: russh-ffi-ios
