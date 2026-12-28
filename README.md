@@ -111,9 +111,9 @@ callback 在 Rust tokio thread 上同步呼叫，app 側以 runBlocking
 
 ## 如何被 connectcmpbot_rust 使用
 
-`shared-communication/build.gradle.kts` 以釘版 tag 下載本 repo
-source tarball（`-PrusshFfiVersion=<tag>`，或 `-PrusshFfiDir=<path>`
-指本機 checkout），在 Gradle 建置時 cross compile 五 target 進
+connectcmpbot_rust CI 以 actions/checkout 釘版 tag 到 `russh-ffi/`，
+JitPack before_install clone 釘版 tag，本機以 `-PrusshFfiDir=<path>`
+指 checkout；Gradle 建置時 cross compile 五 target 進
 JVM jar 的 `/native/<os>-<arch>/`、Android jniLibs 與 iOS
 cinterop staticlib。版號字母遞增（0.0.A 起），已推 tag 不覆寫。
 
