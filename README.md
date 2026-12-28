@@ -126,3 +126,5 @@ cinterop staticlib。版號字母遞增（0.0.A 起），已推 tag 不覆寫。
 ## 授權
 
 Apache-2.0（與 russh、ConnectBot 一致）。見 [LICENSE](LICENSE)。
+
+<!-- CI ios capacity retrigger -->
